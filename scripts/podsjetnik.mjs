@@ -48,6 +48,7 @@ const targets = tokensSnap.docs
   .filter(t => t.token && !tipped.has(t.email));
 console.log('Uredjaja za podsjetnik:', targets.length);
 
+let sentCount = 0;
 for (const t of targets) {
   try {
     await admin.messaging().send({
@@ -57,11 +58,12 @@ for (const t of targets) {
         body: due.text + (match.opponent ? ' Utakmica: Hajduk - ' + match.opponent + '.' : ''),
         url: './'
       },
-      webpush: { urgency: 'high' }
+      webpush: { headers: { Urgency: 'high' } }
     });
+    sentCount++;
     console.log('Poslano:', t.email);
   } catch (e) {
-    console.log('Greska za', t.email, e.code || e.message);
+    console.log('Greska za', t.email, e.code || '', e.message || '');
     if (e.code === 'messaging/registration-token-not-registered') {
       await db.collection('pushTokens').doc(t.id).delete().catch(() => {});
       console.log('Obrisana stara adresa:', t.email);
@@ -69,7 +71,11 @@ for (const t of targets) {
   }
 }
 
-await stateRef.set({ matchKey, sent: [...sent, due.key], updatedAt: new Date().toISOString() });
+if (targets.length === 0 || sentCount > 0) {
+  await stateRef.set({ matchKey, sent: [...sent, due.key], updatedAt: new Date().toISOString() });
+} else {
+  console.log('Nijedna obavijest nije prosla, podsjetnik se ne oznacava kao poslan.');
+}
 console.log('Gotovo.');
 
 // Pretvori lokalno vrijeme Europe/Zagreb u UTC milisekunde.
