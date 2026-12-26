@@ -4,14 +4,31 @@
 // Rok je 30 minuta prije pocetka utakmice, kao u aplikaciji.
 import admin from 'firebase-admin';
 
-const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
-admin.initializeApp({ credential: admin.credential.cert(serviceAccount) });
-const db = admin.firestore();
+const projects = [
+  { name: 'test', key: process.env.FIREBASE_SERVICE_ACCOUNT_TEST },
+  { name: 'produkcija', key: process.env.FIREBASE_SERVICE_ACCOUNT_PROD }
+].filter(p => p.key);
+if (!projects.length) { console.log('Nema kljuceva u secretima.'); process.exit(0); }
+for (const project of projects) {
+  console.log('--- Projekt:', project.name, '---');
+  try {
+    await runProject(project);
+  } catch (e) {
+    console.log('Greska u projektu', project.name, e.message || e);
+  }
+}
+
+async function runProject(project) {
+const app = admin.initializeApp(
+  { credential: admin.credential.cert(JSON.parse(project.key)) },
+  project.name
+);
+const db = admin.firestore(app);
 
 const matchSnap = await db.doc('config/currentMatch').get();
-if (!matchSnap.exists) { console.log('Nema trenutne utakmice.'); process.exit(0); }
+if (!matchSnap.exists) { console.log('Nema trenutne utakmice.'); return; }
 const match = matchSnap.data();
-if (!match.date || !match.time || match.revealed) { console.log('Utakmica nije aktivna.'); process.exit(0); }
+if (!match.date || !match.time || match.revealed) { console.log('Utakmica nije aktivna.'); return; }
 
 // Vrijeme utakmice je u zoni Europe/Zagreb.
 const startUtc = zagrebToUtc(match.date, match.time);
@@ -19,7 +36,7 @@ const deadline = startUtc - 30 * 60 * 1000;
 const now = Date.now();
 const minutesLeft = (deadline - now) / 60000;
 console.log('Minuta do roka:', Math.round(minutesLeft));
-if (minutesLeft <= 0) { console.log('Rok je prosao.'); process.exit(0); }
+if (minutesLeft <= 0) { console.log('Rok je prosao.'); return; }
 
 // Koji podsjetnik je na redu: 3 sata prije, pa 1 sat prije.
 const windows = [
@@ -27,7 +44,7 @@ const windows = [
   { key: '1h', from: 30, to: 75, text: 'Rok za tip istjece za oko sat vremena, a jos nisi tipirao.' }
 ];
 const due = windows.find(w => minutesLeft >= w.from && minutesLeft <= w.to);
-if (!due) { console.log('Nije vrijeme za podsjetnik.'); process.exit(0); }
+if (!due) { console.log('Nije vrijeme za podsjetnik.'); return; }
 
 // Ne salji isti podsjetnik dvaput za istu utakmicu.
 const matchKey = match.date + 'T' + match.time + '_' + (match.opponent || '');
@@ -35,7 +52,7 @@ const stateRef = db.doc('config/reminderState');
 const stateSnap = await stateRef.get();
 const state = stateSnap.exists ? stateSnap.data() : {};
 const sent = state.matchKey === matchKey ? (state.sent || []) : [];
-if (sent.includes(due.key)) { console.log('Podsjetnik', due.key, 'je vec poslan.'); process.exit(0); }
+if (sent.includes(due.key)) { console.log('Podsjetnik', due.key, 'je vec poslan.'); return; }
 
 // Tko je vec tipirao (betStatus se brise kod svake nove utakmice).
 const statusSnap = await db.collection('betStatus').get();
@@ -51,7 +68,7 @@ console.log('Uredjaja za podsjetnik:', targets.length);
 let sentCount = 0;
 for (const t of targets) {
   try {
-    await admin.messaging().send({
+    await admin.messaging(app).send({
       token: t.token,
       data: {
         title: 'Pogodi Poljud',
@@ -77,6 +94,7 @@ if (targets.length === 0 || sentCount > 0) {
   console.log('Nijedna obavijest nije prosla, podsjetnik se ne oznacava kao poslan.');
 }
 console.log('Gotovo.');
+}
 
 // Pretvori lokalno vrijeme Europe/Zagreb u UTC milisekunde.
 function zagrebToUtc(date, time) {
